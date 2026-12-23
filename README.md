@@ -13,7 +13,9 @@
 
 面板只显示连上过的设备：一台就直接显示，多台可以在下拉菜单里切换。
 
-面板底部的齿轮是设置：登录时打开、打开时不弹出窗口、关闭窗口时最小化到菜单栏（默认开，Dock 图标也会收起）。
+界面有简体中文和英文，默认跟随系统语言，可以在设置里切换。
+
+面板底部的齿轮是设置：语言、登录时打开、打开时不弹出窗口、关闭窗口时最小化到菜单栏（默认开，Dock 图标也会收起）。
 
 ## 已支持的设备
 
@@ -35,7 +37,7 @@ Hub 的代码里没有写死任何板子或服务，全部从 `~/.config/hardwar
 
 | 字段 | 说明 |
 | --- | --- |
-| `id`、`name` | 唯一标识、显示名称 |
+| `id`、`name` | 唯一标识、显示名称（英文界面用 `name_en`） |
 | `mac` | 用来在局域网里认板子，IP 变了也能找到；认到过才会显示在面板上 |
 | `ip` | 可选，第一次见到它之前先用的地址 |
 | `services` | 用到的服务的 `label` |
@@ -44,11 +46,13 @@ Hub 的代码里没有写死任何板子或服务，全部从 `~/.config/hardwar
 
 | 字段 | 说明 |
 | --- | --- |
-| `label`、`name` | launchd 标签、显示名称 |
+| `label`、`name` | launchd 标签、显示名称（英文界面用 `name_en`） |
 | `port`、`log` | 可选，显示的端口、日志文件路径 |
-| `usage` | 可选，从 `url` 或 `file` 的 JSON 里取 `value`（如 `views.0.total`）显示成一行。`format` 里的 `{value}`、`{limit}` 会换成数字；还可以用 `scale`、`digits`、`compact`（万 / 亿）、`date`（不是今天就当 0）、`every`（多少秒拉一次） |
+| `usage` | 可选，从 `url` 或 `file` 的 JSON 里取 `value`（如 `views.0.total`）显示成一行。`format` 里的 `{value}`、`{limit}` 会换成数字；还可以用 `scale`、`digits`、`compact`（万 / 亿，英文界面是 K / M / B）、`date`（不是今天就当 0）、`every`（多少秒拉一次） |
 | `limit` | 可选，把 plist 启动参数里的一个数字做成步进器，改完自动重启服务 |
 | `activity` | 可选，从日志看设备在不在用。`start` 是服务启动时那行里的字；长连接给 `online`、`offline`，HTTP 服务给 `"requests": true` |
+
+`usage` 和 `limit` 里的 `format` 都可以再写一份 `format_en` 给英文界面用；没写就用 `format`。
 
 检查配置写得对不对，不用开界面：
 

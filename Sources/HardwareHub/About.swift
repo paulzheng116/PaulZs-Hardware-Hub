@@ -10,7 +10,7 @@ enum About {
         center.alignment = .center
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .paragraphStyle: center]
         let credits = NSMutableAttributedString()
-        for (title, anchor) in [("已支持的设备", "#已支持的设备"), ("GitHub 项目主页", "")] {
+        for (title, anchor) in [(tr("已支持的设备", "Supported devices"), "#已支持的设备"), (tr("GitHub 项目主页", "GitHub project page"), "")] {
             if credits.length > 0 { credits.append(NSAttributedString(string: "\n", attributes: base)) }
             let link = URL(string: home + (anchor.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(["#"])) ?? ""))
             credits.append(NSAttributedString(string: title, attributes: base.merging([.link: link as Any]) { $1 }))

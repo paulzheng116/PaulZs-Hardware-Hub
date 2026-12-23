@@ -19,20 +19,27 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("通用") {
-                Toggle("登录时打开 Hardware Hub", isOn: Binding(
+            Section(tr("通用", "General")) {
+                Picker(tr("语言", "Language"), selection: Binding(
+                    get: { model.language }, set: { model.setLanguage($0) })) {
+                    Text(tr("跟随系统", "System")).tag(Language?.none)
+                    Divider()
+                    ForEach(Language.allCases) { Text($0.title).tag(Language?.some($0)) }
+                }
+                Toggle(tr("登录时打开 Hardware Hub", "Open Hardware Hub at login"), isOn: Binding(
                     get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-                Toggle("打开时不弹出窗口", isOn: $quietLaunch)
+                Toggle(tr("打开时不弹出窗口", "Open without showing the window"), isOn: $quietLaunch)
                 Toggle(isOn: $closeToMenuBar) {
-                    Text("关闭窗口时最小化到菜单栏")
-                    Text("Dock 图标也会收起，再打开一次 App 窗口就回来。")
+                    Text(tr("关闭窗口时最小化到菜单栏", "Minimize to menu bar when closing the window"))
+                    Text(tr("Dock 图标也会收起，再打开一次 App 窗口就回来。",
+                            "Hides the Dock icon too. Reopen the app to restore it."))
                 }
             }
-            Section("设备和服务") {
+            Section(tr("设备和服务", "Devices & Services")) {
                 LabeledContent {
-                    Button("打开") { model.openConfig() }
+                    Button(tr("打开", "Open")) { model.openConfig() }
                 } label: {
-                    Text("配置文件")
+                    Text(tr("配置文件", "Config files"))
                     Text((HubConfig.directory.path as NSString).abbreviatingWithTildeInPath)
                 }
             }
@@ -51,7 +58,9 @@ struct SettingsView: View {
 @MainActor
 enum AppWindow {
     private static let main = make("Hardware Hub", PanelView(model: .shared, inMenu: false), autosave: "main")
-    private static let settings = make("设置", SettingsView(model: .shared), autosave: "settings")
+    private static let settings = make(tr("设置", "Settings"), SettingsView(model: .shared), autosave: "settings")
+
+    static func retitle() { settings.title = tr("设置", "Settings") }
 
     static func showMain() { main.makeKeyAndOrderFront(nil) }
 

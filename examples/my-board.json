@@ -3,6 +3,7 @@
     {
       "id": "my-board",
       "name": "我的板子",
+      "name_en": "My Board",
       "mac": "AA:BB:CC:DD:EE:FF",
       "services": ["com.example.my-service"]
     }
@@ -11,10 +12,11 @@
     {
       "label": "com.example.my-service",
       "name": "我的小服务",
+      "name_en": "My Service",
       "port": 8080,
       "log": "~/Library/Logs/my-service.log",
-      "usage": {"url": "http://127.0.0.1:8080/stats", "value": "today.count", "format": "今天 {value} 次"},
-      "limit": {"argument": "--max", "format": "上限 {value}", "default": 10, "min": 1, "max": 100, "step": 1},
+      "usage": {"url": "http://127.0.0.1:8080/stats", "value": "today.count", "format": "今天 {value} 次", "format_en": "{value} times today"},
+      "limit": {"argument": "--max", "format": "上限 {value}", "format_en": "Limit {value}", "default": 10, "min": 1, "max": 100, "step": 1},
       "activity": {"start": "started", "requests": true}
     }
   ]

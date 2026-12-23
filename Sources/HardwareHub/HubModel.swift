@@ -8,6 +8,7 @@ final class HubModel: ObservableObject {
     @Published var config = HubConfig.load()
     @Published var connected: [DeviceDef] = []    // 连上过的设备，面板上只显示它们
     @Published var states: [String: ServiceState] = [:]
+    @Published private(set) var language = Language.chosen   // nil 是跟随系统
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var online: [String: Bool] = [:]   // 设备 id → ping 得通
     @Published var ips: [String: String] = [:]    // 设备 id → 当前地址
@@ -67,7 +68,9 @@ final class HubModel: ObservableObject {
                     usageAt[service.id] = nil
                 } else if Date().timeIntervalSince(usageAt[service.id] ?? .distantPast) > usage.every ?? 60 {
                     usageAt[service.id] = Date()
+                    let language = Language.current
                     usageText[service.id] = await Usage.text(usage, limit: snapshot[service.id]?.limit ?? 0)
+                    if language != Language.current { usageAt[service.id] = nil }   // 取数时换了语言，重取一次
                     if usageText[service.id] == Usage.unreadable { usageAt[service.id] = nil }   // 服务可能还在启动，下一轮就再试
                 }
             }
@@ -131,6 +134,13 @@ final class HubModel: ObservableObject {
     func openConfig() {
         try? FileManager.default.createDirectory(at: HubConfig.directory, withIntermediateDirectories: true)
         NSWorkspace.shared.open(HubConfig.directory)
+    }
+
+    func setLanguage(_ choice: Language?) {
+        Language.chosen = choice
+        language = choice
+        usageAt = [:]   // 用量一行也换成新语言
+        refresh()
     }
 
     func setLaunchAtLogin(_ on: Bool) {

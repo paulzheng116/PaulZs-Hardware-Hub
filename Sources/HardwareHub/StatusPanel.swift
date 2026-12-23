@@ -124,9 +124,15 @@ final class KeyPanel: NSPanel {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: StatusPanelController?
+    private var watch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         status = StatusPanelController(model: .shared)
+        // 菜单和窗口标题不归 SwiftUI 管，换语言时重做一遍。
+        watch = HubModel.shared.$language.dropFirst().sink { [weak self] _ in
+            NSApp.mainMenu = self?.makeMenu()
+            AppWindow.retitle()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose),
                                                name: NSWindow.willCloseNotification, object: nil)
         if !Prefs.quietLaunch {
@@ -163,19 +169,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             items.forEach { parent.submenu?.addItem($0) }
             return parent
         }
-        let about = NSMenuItem(title: "关于 Hardware Hub", action: #selector(showAbout), keyEquivalent: "")
-        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
+        let about = NSMenuItem(title: tr("关于 Hardware Hub", "About Hardware Hub"), action: #selector(showAbout), keyEquivalent: "")
+        let settings = NSMenuItem(title: tr("设置…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",")
         about.target = self
         settings.target = self
         let main = NSMenu()
         main.addItem(menu("Hardware Hub", [
             about, .separator(), settings, .separator(),
-            NSMenuItem(title: "隐藏 Hardware Hub", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
-            NSMenuItem(title: "退出 Hardware Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
+            NSMenuItem(title: tr("隐藏 Hardware Hub", "Hide Hardware Hub"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
+            NSMenuItem(title: tr("退出 Hardware Hub", "Quit Hardware Hub"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ]))
-        let window = menu("窗口", [
-            NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
-            NSMenuItem(title: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
+        let window = menu(tr("窗口", "Window"), [
+            NSMenuItem(title: tr("最小化", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
+            NSMenuItem(title: tr("关闭", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
         ])
         main.addItem(window)
         NSApp.windowsMenu = window.submenu

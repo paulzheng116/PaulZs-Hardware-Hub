@@ -162,7 +162,7 @@ enum Usage {
 
     // MARK: 用量（从 JSON 里取一个数）
 
-    static let unreadable = "用量数据读不到"
+    static var unreadable: String { tr("用量数据读不到", "Can't read usage data") }
 
     static func text(_ def: UsageDef, limit: Double) async -> String {
         guard let json = await json(def) else { return unreadable }
@@ -221,10 +221,10 @@ enum Usage {
         for line in tail(url).reversed() {
             let time = String(line.prefix(5))
             if line.contains(def.start) { break }
-            if line.contains(online) { return "已连接（\(time) 连上）" }
-            if let offline = def.offline, line.contains(offline) { return "未连接（\(time) 断开）" }
+            if line.contains(online) { return tr("已连接（\(time) 连上）", "Connected since \(time)") }
+            if let offline = def.offline, line.contains(offline) { return tr("未连接（\(time) 断开）", "Disconnected at \(time)") }
         }
-        return "未连接"
+        return tr("未连接", "Not connected")
     }
 
     /// 每块板子在本次启动后的取数情况；没登记地址的板子认领其余来源。
@@ -247,8 +247,10 @@ enum Usage {
         var lines: [String: String] = [:]
         for device in devices where device.serviceIDs.contains(service.id) {
             let count = counts[device.id] ?? 0
-            lines[device.id] = count == 0 ? "本次启动后还没来取数"
-                                          : "请求 \(count) 次 · 最近 \(last[device.id] ?? "")"
+            let recent = last[device.id] ?? ""
+            lines[device.id] = count == 0
+                ? tr("本次启动后还没来取数", "No requests since the service started")
+                : tr("请求 \(count) 次 · 最近 \(recent)", "\(count) request\(count == 1 ? "" : "s") · last \(recent)")
         }
         return lines
     }
@@ -258,6 +260,12 @@ enum Usage {
     }
 
     static func short(_ value: Double) -> String {
+        if Language.current == .en {
+            if value >= 1e9 { return String(format: "%.2fB", value / 1e9) }
+            if value >= 1e6 { return String(format: "%.1fM", value / 1e6) }
+            if value >= 1e3 { return String(format: "%.0fK", value / 1e3) }
+            return String(format: "%.0f", value)
+        }
         if value >= 1e8 { return String(format: "%.2f 亿", value / 1e8) }
         if value >= 1e4 { return String(format: "%.0f 万", value / 1e4) }
         return String(format: "%.0f", value)
