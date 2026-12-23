@@ -1,5 +1,7 @@
 # Hardware Hub
 
+简体中文 | [English](README.en.md)
+
 在 macOS 菜单栏查看桌面硬件的局域网地址，启动、停止它们在 Mac 上的后台服务，看用量和日志。
 
 <p align="center">
