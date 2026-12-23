@@ -1,50 +1,5 @@
 import Foundation
 
-/// 一个由 launchd 托管的 Mac 端小服务。
-struct ServiceDef: Identifiable {
-    enum Kind { case grok, passport }
-    let id: String          // launchd label
-    let kind: Kind
-    let name: String
-    let devices: String     // 哪些板子在用
-    let port: Int
-    let logName: String
-
-    var plistURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/\(id).plist")
-    }
-    var logURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/\(logName)")
-    }
-}
-
-let allServices: [ServiceDef] = [
-    ServiceDef(id: "com.paulz.potato-grok-bridge", kind: .grok, name: "Grok 桥接",
-               devices: "Mosaico · Potato 对话", port: 47823, logName: "potato-grok-bridge.log"),
-    ServiceDef(id: "com.paulz.passport-bridge", kind: .passport, name: "Passport 小服务",
-               devices: "Mosaico · Paper S3 · AI Passport", port: 47822, logName: "passport-bridge.log"),
-]
-
-/// 一块板子：用到哪些服务、在局域网里的地址（不知道就留空）。
-struct DeviceDef: Identifiable {
-    let id: String
-    let name: String
-    let mac: String         // 靠它在局域网里认板子，地址变了也不怕
-    let hint: String?       // 还没见过时先用的地址
-    let serviceIDs: [String]
-}
-
-let allDevices: [DeviceDef] = [
-    DeviceDef(id: "mosaico", name: "Mosaico", mac: "02:00:00:00:00:01", hint: nil,
-              serviceIDs: ["com.paulz.potato-grok-bridge", "com.paulz.passport-bridge"]),
-    DeviceDef(id: "passport", name: "AI Passport", mac: "02:00:00:00:00:02", hint: nil,
-              serviceIDs: ["com.paulz.passport-bridge"]),
-    DeviceDef(id: "papers3", name: "Paper S3", mac: "02:00:00:00:00:03", hint: nil,
-              serviceIDs: ["com.paulz.passport-bridge"]),
-]
-
 /// 板子当前的局域网地址：从系统的 ARP 表按 MAC 查，查到过就记住。
 enum Addresses {
     private static let lock = NSLock()
@@ -55,15 +10,15 @@ enum Addresses {
         return map[device.id] ?? UserDefaults.standard.string(forKey: "ip.\(device.id)") ?? device.hint
     }
 
-    static func all() -> [String: String] {
-        Dictionary(uniqueKeysWithValues: allDevices.compactMap { d in ip(d).map { (d.id, $0) } })
+    static func all(_ devices: [DeviceDef]) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: devices.compactMap { d in ip(d).map { (d.id, $0) } })
     }
 
     private static func normalize(_ mac: String) -> String {
         mac.split(separator: ":").map { String(Int($0, radix: 16) ?? 0, radix: 16) }.joined(separator: ":")
     }
 
-    static func refresh() {
+    static func refresh(_ devices: [DeviceDef]) {
         var seen: [String: String] = [:]   // mac → ip
         for line in Shell.run("/usr/sbin/arp", ["-an"]).out.split(separator: "\n") {
             let parts = line.split(separator: " ")
@@ -71,8 +26,8 @@ enum Addresses {
             seen[normalize(String(parts[3]))] = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "()"))
         }
         lock.lock(); defer { lock.unlock() }
-        for device in allDevices {
-            guard let ip = seen[normalize(device.mac)] else { continue }
+        for device in devices {
+            guard let mac = device.mac, let ip = seen[normalize(mac)] else { continue }
             map[device.id] = ip
             UserDefaults.standard.set(ip, forKey: "ip.\(device.id)")
         }
@@ -88,7 +43,7 @@ struct ServiceState {
     var busy = false
     var usage = ""           // 用量一行
     var device = ""          // 设备一行
-    var grokLimit: Double = 30
+    var limit: Double = 0
 }
 
 enum Shell {
@@ -161,8 +116,6 @@ enum Launchd {
 }
 
 enum Usage {
-    static let home = FileManager.default.homeDirectoryForCurrentUser
-
     static func tail(_ url: URL, bytes: Int = 96_000) -> [String] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
@@ -172,62 +125,109 @@ enum Usage {
         return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 
-    // MARK: Grok
+    // MARK: 上限（plist 启动参数里的一个数字）
 
-    static func grokLimit(_ service: ServiceDef) -> Double {
-        guard let data = try? Data(contentsOf: service.plistURL),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let args = plist["ProgramArguments"] as? [String],
-              let at = args.firstIndex(of: "--daily-minutes"), at + 1 < args.count,
-              let value = Double(args[at + 1]) else { return 30 }
+    private static func plist(_ service: ServiceDef) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: service.plistURL) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+    }
+
+    static func limit(_ service: ServiceDef) -> Double {
+        guard let def = service.limit else { return 0 }
+        guard let args = plist(service)?["ProgramArguments"] as? [String],
+              let at = args.firstIndex(of: def.argument), at + 1 < args.count,
+              let value = Double(args[at + 1]) else { return def.fallback }
         return value
     }
 
-    static func setGrokLimit(_ service: ServiceDef, minutes: Double) -> Bool {
-        guard let data = try? Data(contentsOf: service.plistURL),
-              var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+    static func setLimit(_ service: ServiceDef, _ value: Double) -> Bool {
+        guard let def = service.limit, var plist = plist(service),
               var args = plist["ProgramArguments"] as? [String] else { return false }
-        if let at = args.firstIndex(of: "--daily-minutes") {
+        if let at = args.firstIndex(of: def.argument) {
             args.removeSubrange(at...min(at + 1, args.count - 1))
         }
-        args += ["--daily-minutes", String(Int(minutes))]
+        args += [def.argument, String(Int(value))]
         plist["ProgramArguments"] = args
         guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         else { return false }
         return (try? out.write(to: service.plistURL, options: .atomic)) != nil
     }
 
-    static func grokMinutesToday() -> Double {
-        let url = home.appendingPathComponent(".config/potato-grok/usage.json")
-        guard let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return 0 }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard json["date"] as? String == formatter.string(from: Date()) else { return 0 }
-        return ((json["seconds"] as? Double) ?? 0) / 60
-    }
+    // MARK: 用量（从 JSON 里取一个数）
 
-    static func grokDevice(_ service: ServiceDef) -> String {
-        for line in tail(service.logURL).reversed() {
-            let time = String(line.prefix(5))
-            if line.contains("桥接已启动") { break }
-            if line.contains("Potato 已连接") { return "Potato 在线（\(time) 连上）" }
-            if line.contains("Potato 断开了") { return "Potato 未连接（\(time) 断开）" }
+    static func text(_ def: UsageDef, limit: Double) async -> String {
+        guard let json = await json(def) else { return "用量数据读不到" }
+        var value = 0.0
+        if let key = def.date, pick(json, key) as? String != today() {
+            value = 0   // 还是前一天的数，今天还没用过
+        } else if let number = (pick(json, def.value) as? NSNumber)?.doubleValue {
+            value = number * (def.scale ?? 1)
+        } else {
+            return "用量数据读不到"
         }
-        return "Potato 未连接"
+        return def.format
+            .replacingOccurrences(of: "{value}", with: def.compact == true ? short(value) : fixed(value, def.digits))
+            .replacingOccurrences(of: "{limit}", with: fixed(limit, 0))
     }
 
-    // MARK: Passport
+    private static func json(_ def: UsageDef) async -> Any? {
+        if let file = def.file {
+            let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
+            return (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        }
+        guard let url = def.url.flatMap(URL.init(string:)) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    /// 按 "views.0.total" 这样的路径往里取。
+    private static func pick(_ json: Any, _ path: String) -> Any? {
+        path.split(separator: ".").reduce(json as Any?) { node, key in
+            if let list = node as? [Any] {
+                guard let i = Int(key), list.indices.contains(i) else { return nil }
+                return list[i]
+            }
+            return (node as? [String: Any])?[String(key)]
+        }
+    }
+
+    private static func today() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+
+    private static func fixed(_ value: Double, _ digits: Int?) -> String {
+        String(format: "%.\(max(0, digits ?? 0))f", value)
+    }
+
+    // MARK: 设备（从日志看）
+
+    /// 长连接的服务：最后一次是连上还是断开。
+    static func connection(_ service: ServiceDef, _ def: ActivityDef) -> String {
+        guard let url = service.logURL, let online = def.online else { return "" }
+        for line in tail(url).reversed() {
+            let time = String(line.prefix(5))
+            if line.contains(def.start) { break }
+            if line.contains(online) { return "已连接（\(time) 连上）" }
+            if let offline = def.offline, line.contains(offline) { return "未连接（\(time) 断开）" }
+        }
+        return "未连接"
+    }
 
     /// 每块板子在本次启动后的取数情况；没登记地址的板子认领其余来源。
-    static func passportDevices(_ service: ServiceDef) -> [String: String] {
+    static func requests(_ service: ServiceDef, _ def: ActivityDef, _ devices: [DeviceDef]) -> [String: String] {
+        guard let url = service.logURL else { return [:] }
         var counts: [String: Int] = [:]
         var last: [String: String] = [:]
-        let known = Dictionary(allDevices.compactMap { d in Addresses.ip(d).map { ($0, d.id) } },
+        let known = Dictionary(devices.compactMap { d in Addresses.ip(d).map { ($0, d.id) } },
                                uniquingKeysWith: { first, _ in first })
-        let fallback = allDevices.first { Addresses.ip($0) == nil && $0.serviceIDs.contains(service.id) }?.id
-        for line in tail(service.logURL).reversed() {
-            if line.contains("小服务已启动") { break }
+        let fallback = devices.first { Addresses.ip($0) == nil && $0.serviceIDs.contains(service.id) }?.id
+        for line in tail(url).reversed() {
+            if line.contains(def.start) { break }
             guard line.contains("\"GET ") || line.contains("\"POST ") else { continue }
             let parts = line.split(separator: " ")
             guard parts.count >= 2, parts[1] != "127.0.0.1" else { continue }
@@ -236,7 +236,7 @@ enum Usage {
             if last[id] == nil { last[id] = "\(parts[1]) · \(parts[0].prefix(5))" }
         }
         var lines: [String: String] = [:]
-        for device in allDevices where device.serviceIDs.contains(service.id) {
+        for device in devices where device.serviceIDs.contains(service.id) {
             let count = counts[device.id] ?? 0
             lines[device.id] = count == 0 ? "本次启动后还没来取数"
                                           : "请求 \(count) 次 · 最近 \(last[device.id] ?? "")"
@@ -246,17 +246,6 @@ enum Usage {
 
     static func reachable(_ ip: String) -> Bool {
         Shell.run("/sbin/ping", ["-c", "1", "-t", "1", ip]).code == 0
-    }
-
-    static func tokensToday(port: Int) async -> String {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/v1/token") else { return "" }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let views = json["views"] as? [[String: Any]],
-              let total = (views.first?["total"] as? NSNumber)?.doubleValue else { return "Token 数据读不到" }
-        return "今天 \(short(total)) tokens"
     }
 
     static func short(_ value: Double) -> String {

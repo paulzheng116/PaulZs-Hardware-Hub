@@ -1,6 +1,14 @@
 import SwiftUI
 
 @main
+enum Entry {
+    static func main() {
+        guard CommandLine.arguments.contains("--check") else { return HardwareHubApp.main() }
+        Task.detached { await Check.run(); exit(0) }
+        dispatchMain()
+    }
+}
+
 struct HardwareHubApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @ObservedObject private var model = HubModel.shared
@@ -16,11 +24,11 @@ struct HardwareHubApp: App {
 struct PanelView: View {
     @ObservedObject var model: HubModel
     let inMenu: Bool
-    @AppStorage("device") private var deviceID = allDevices[0].id
+    @AppStorage("device") private var deviceID = ""
 
-    private var device: DeviceDef { allDevices.first { $0.id == deviceID } ?? allDevices[0] }
+    private var device: DeviceDef? { model.config.devices.first { $0.id == deviceID } ?? model.config.devices.first }
 
-    private var deviceStatus: String {
+    private func status(_ device: DeviceDef) -> String {
         guard let ip = model.ips[device.id] else { return "还没在局域网里见到它" }
         guard let up = model.online[device.id] else { return ip }
         return "\(ip) · \(up ? "在线" : "无响应（可能在休眠）")"
@@ -31,19 +39,35 @@ struct PanelView: View {
             HStack {
                 Text("Hardware Hub").font(.headline)
                 Spacer()
-                Text("\(model.runningCount)/\(allServices.count) 运行中")
+                Text("\(model.runningCount)/\(model.config.services.count) 运行中")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Picker("设备", selection: $deviceID) {
-                ForEach(allDevices) { Text($0.name).tag($0.id) }
+            if let device {
+                if model.config.devices.count > 1 {
+                    Picker("设备", selection: Binding(get: { device.id }, set: { deviceID = $0 })) {
+                        ForEach(model.config.devices) { Text($0.name).tag($0.id) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } else {
+                    Text(device.name).font(.system(size: 13, weight: .semibold))
+                }
+                Label(status(device), systemImage: "wifi")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            Label(deviceStatus, systemImage: "wifi")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(allServices.filter { device.serviceIDs.contains($0.id) }) { service in
-                ServiceCard(model: model, service: service, deviceID: device.id,
-                            state: model.states[service.id] ?? ServiceState())
+            ForEach(model.config.services(for: device)) { service in
+                ServiceCard(model: model, service: service, users: model.config.users(of: service),
+                            deviceID: device?.id ?? "", state: model.states[service.id] ?? ServiceState())
+            }
+            if model.config.devices.isEmpty && model.config.services.isEmpty {
+                Text("还没有配置。把板子项目里的 Hub 配置（.json）放进配置目录，几秒后会显示在这里。")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(model.config.problems, id: \.self) { problem in
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             HStack {
@@ -51,6 +75,7 @@ struct PanelView: View {
                     get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                     .toggleStyle(.checkbox)
                 Spacer()
+                Button("配置") { model.openConfig() }
                 Button("退出") { NSApp.terminate(nil) }
             }
             .font(.callout)
@@ -67,6 +92,7 @@ struct PanelView: View {
 struct ServiceCard: View {
     @ObservedObject var model: HubModel
     let service: ServiceDef
+    let users: String       // 哪些板子在用
     let deviceID: String
     let state: ServiceState
 
@@ -76,7 +102,7 @@ struct ServiceCard: View {
         if !state.installed { return "未安装" }
         if state.busy { return "处理中…" }
         guard state.running else { return "已停止" }
-        return "运行中 · 端口 \(service.port)" + (state.pid.map { " · PID \($0)" } ?? "")
+        return "运行中" + (service.port.map { " · 端口 \($0)" } ?? "") + (state.pid.map { " · PID \($0)" } ?? "")
     }
 
     var body: some View {
@@ -87,7 +113,7 @@ struct ServiceCard: View {
                     .frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(service.name).font(.system(size: 13, weight: .semibold))
-                    Text(service.devices).font(.caption).foregroundStyle(.secondary)
+                    if !users.isEmpty { Text(users).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 if state.busy { ProgressView().controlSize(.small) }
@@ -99,11 +125,11 @@ struct ServiceCard: View {
             if !deviceLine.isEmpty {
                 Label(deviceLine, systemImage: "dot.radiowaves.left.and.right").font(.caption)
             }
-            if service.kind == .grok {
+            if let limit = service.limit {
                 Stepper(value: Binding(
-                    get: { state.grokLimit },
-                    set: { model.setGrokLimit(service, $0) }), in: 10...240, step: 10) {
-                    Text("每日上限 \(Int(state.grokLimit)) 分钟").font(.caption)
+                    get: { state.limit },
+                    set: { model.setLimit(service, $0) }), in: limit.min...max(limit.min, limit.max), step: limit.step) {
+                    Text(limit.format.replacingOccurrences(of: "{value}", with: String(Int(state.limit)))).font(.caption)
                 }
                 .disabled(state.busy)
             }
@@ -114,7 +140,7 @@ struct ServiceCard: View {
                 } else {
                     Button("启动") { model.start(service) }
                 }
-                Button("日志") { model.openLog(service) }
+                if service.log != nil { Button("日志") { model.openLog(service) } }
                 Spacer()
                 Toggle("自启", isOn: Binding(
                     get: { state.autostart }, set: { model.setAutostart(service, $0) }))

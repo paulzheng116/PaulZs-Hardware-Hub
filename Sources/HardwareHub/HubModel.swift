@@ -5,19 +5,19 @@ import ServiceManagement
 @MainActor
 final class HubModel: ObservableObject {
     static let shared = HubModel()
+    @Published var config = HubConfig.load()
     @Published var states: [String: ServiceState] = [:]
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var online: [String: Bool] = [:]   // 设备 id → ping 得通
     @Published var ips: [String: String] = [:]    // 设备 id → 当前地址
     private var timer: Timer?
-    private var tokenText = ""
-    private var tokenAt = Date.distantPast
+    private var usageText: [String: String] = [:]   // 从网址取的用量，不用每轮都拉
+    private var usageAt: [String: Date] = [:]
 
-    var allRunning: Bool { allServices.allSatisfy { states[$0.id]?.running == true } }
-    var runningCount: Int { allServices.filter { states[$0.id]?.running == true }.count }
+    var allRunning: Bool { !config.services.isEmpty && runningCount == config.services.count }
+    var runningCount: Int { config.services.filter { states[$0.id]?.running == true }.count }
 
     init() {
-        for service in allServices { states[service.id] = ServiceState() }
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -25,53 +25,61 @@ final class HubModel: ObservableObject {
     }
 
     func refresh() {
+        let fresh = HubConfig.load()   // 改了配置文件，几秒内就生效
+        if fresh != config {
+            config = fresh
+            usageAt = [:]
+        }
+        let config = config
         Task {
             let snapshot = await Task.detached { () -> [String: ServiceState] in
-                Addresses.refresh()
+                Addresses.refresh(config.devices)
                 let disabled = Launchd.disabledLabels()
                 var result: [String: ServiceState] = [:]
-                for service in allServices {
+                for service in config.services {
                     var state = ServiceState()
                     state.installed = FileManager.default.fileExists(atPath: service.plistURL.path)
                     let status = Launchd.status(service.id)
                     state.running = status.running
                     state.pid = status.pid
                     state.autostart = !disabled.contains(service.id)
-                    switch service.kind {
-                    case .grok:
-                        state.grokLimit = Usage.grokLimit(service)
-                        state.usage = String(format: "今天已用 %.1f / %.0f 分钟",
-                                             Usage.grokMinutesToday(), state.grokLimit)
-                        state.device = status.running ? Usage.grokDevice(service) : ""
-                    case .passport:
-                        state.deviceLines = status.running ? Usage.passportDevices(service) : [:]
+                    state.limit = Usage.limit(service)
+                    if let usage = service.usage, usage.file != nil {
+                        state.usage = await Usage.text(usage, limit: state.limit)
+                    }
+                    if let activity = service.activity, status.running {
+                        state.device = Usage.connection(service, activity)
+                        if activity.requests == true {
+                            state.deviceLines = Usage.requests(service, activity, config.devices)
+                        }
                     }
                     result[service.id] = state
                 }
                 return result
             }.value
-            // Token 汇总较重，一分钟拉一次。
-            if let passport = allServices.first(where: { $0.kind == .passport }) {
-                if snapshot[passport.id]?.running != true {
-                    tokenText = ""
-                    tokenAt = .distantPast
-                } else if Date().timeIntervalSince(tokenAt) > 60 {
-                    tokenAt = Date()
-                    tokenText = await Usage.tokensToday(port: passport.port)
+            // 从网址取的用量可能较重，隔一阵拉一次。
+            for service in config.services {
+                guard let usage = service.usage, usage.file == nil else { continue }
+                if snapshot[service.id]?.running != true {
+                    usageText[service.id] = nil
+                    usageAt[service.id] = nil
+                } else if Date().timeIntervalSince(usageAt[service.id] ?? .distantPast) > usage.every ?? 60 {
+                    usageAt[service.id] = Date()
+                    usageText[service.id] = await Usage.text(usage, limit: snapshot[service.id]?.limit ?? 0)
                 }
             }
             let reach = await Task.detached { () -> [String: Bool] in
                 var result: [String: Bool] = [:]
-                for device in allDevices {
+                for device in config.devices {
                     if let ip = Addresses.ip(device) { result[device.id] = Usage.reachable(ip) }
                 }
                 return result
             }.value
             online = reach
-            ips = Addresses.all()
+            ips = Addresses.all(config.devices)
             for (id, fresh) in snapshot {
                 var next = fresh
-                if allServices.first(where: { $0.id == id })?.kind == .passport { next.usage = tokenText }
+                if let text = usageText[id] { next.usage = text }
                 next.busy = states[id]?.busy ?? false
                 states[id] = next
             }
@@ -101,18 +109,24 @@ final class HubModel: ObservableObject {
         }
     }
 
-    /// 改 Grok 每日分钟上限：写进 plist，运行中则重启生效。
-    func setGrokLimit(_ service: ServiceDef, _ minutes: Double) {
+    /// 改上限：写进 plist，运行中则重启生效。
+    func setLimit(_ service: ServiceDef, _ value: Double) {
         let wasRunning = states[service.id]?.running ?? false
-        states[service.id]?.grokLimit = minutes
+        states[service.id]?.limit = value
         act(service) { autostart in
-            guard Usage.setGrokLimit(service, minutes: minutes) else { return }
+            guard Usage.setLimit(service, value) else { return }
             if wasRunning { Launchd.restart(service, autostart: autostart) }
         }
     }
 
     func openLog(_ service: ServiceDef) {
-        NSWorkspace.shared.open(service.logURL)
+        if let url = service.logURL { NSWorkspace.shared.open(url) }
+    }
+
+    /// 打开配置目录；还没有就先建一个。
+    func openConfig() {
+        try? FileManager.default.createDirectory(at: HubConfig.directory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(HubConfig.directory)
     }
 
     func setLaunchAtLogin(_ on: Bool) {
