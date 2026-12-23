@@ -2,25 +2,18 @@ import SwiftUI
 
 @main
 enum Entry {
+    @MainActor
     static func main() {
-        guard CommandLine.arguments.contains("--check") else { return HardwareHubApp.main() }
-        Task.detached { await Check.run(); exit(0) }
-        dispatchMain()
-    }
-}
-
-struct HardwareHubApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @ObservedObject private var model = HubModel.shared
-
-    var body: some Scene {
-        Window("Hardware Hub", id: "main") {
-            PanelView(model: model, inMenu: false)
+        if CommandLine.arguments.contains("--check") {
+            Task.detached { await Check.run(); exit(0) }
+            dispatchMain()
         }
-        .windowResizability(.contentSize)
-        .commands {
-            CommandGroup(replacing: .appInfo) { Button("关于 Hardware Hub") { About.show() } }
-        }
+        // 不用 SwiftUI 的 App：它会自己决定启动时弹哪个窗口。
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.mainMenu = delegate.makeMenu()
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
@@ -93,26 +86,41 @@ struct PanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
-            HStack {
-                Toggle("登录时打开 Hardware Hub", isOn: Binding(
-                    get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-                    .toggleStyle(.checkbox)
+            HStack(spacing: 4) {
+                Text("退出 Hardware Hub 不会停掉服务。").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("配置") { model.openConfig() }
-                Button("退出") { NSApp.terminate(nil) }
+                IconButton(title: "设置", symbol: "gearshape") { AppWindow.showSettings() }
+                IconButton(title: "关于", symbol: "info.circle") { About.show() }
+                Button("退出") { NSApp.terminate(nil) }.font(.callout).padding(.leading, 4)
             }
-            .font(.callout)
-            HStack {
-                Text("退出 Hardware Hub 不会停掉服务。").foregroundStyle(.secondary)
-                Spacer()
-                Button("关于") { About.show() }.buttonStyle(.link)
-            }
-            .font(.caption)
         }
         .padding(16)
         .frame(width: PanelMetrics.width)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { model.refresh() }
+    }
+}
+
+/// 只有图标的按钮：悬停时有底色，停一会儿显示名字。
+struct IconButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 26, height: 24)
+                .background(.quaternary.opacity(hovering ? 1 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(title)
+        .accessibilityLabel(title)
     }
 }
 

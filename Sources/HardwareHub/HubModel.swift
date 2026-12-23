@@ -139,6 +139,11 @@ final class HubModel: ObservableObject {
         } catch {
             NSLog("launch at login: \(error)")
         }
+        refreshLaunchAtLogin()
+    }
+
+    /// 也可能在系统设置里改过，打开设置窗口时重新读一次。
+    func refreshLaunchAtLogin() {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 }

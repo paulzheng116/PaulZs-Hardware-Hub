@@ -121,12 +121,67 @@ final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: StatusPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { @MainActor in status = StatusPanelController(model: .shared) }
+        status = StatusPanelController(model: .shared)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose),
+                                               name: NSWindow.willCloseNotification, object: nil)
+        if !Prefs.quietLaunch {
+            AppWindow.showMain()
+        } else if Prefs.closeToMenuBar {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    /// 最后一个窗口关掉时，按设置收起 Dock 图标，只留菜单栏。
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard Prefs.closeToMenuBar, let closing = notification.object as? NSWindow,
+              closing.styleMask.contains(.titled) else { return }
+        let others = NSApp.windows.contains {
+            $0 !== closing && $0.styleMask.contains(.titled) && ($0.isVisible || $0.isMiniaturized)
+        }
+        if !others { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// 已经在跑时又打开一次（Dock、启动台、聚焦搜索）：Dock 图标和主窗口都放回来。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        AppWindow.showMain()
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func makeMenu() -> NSMenu {
+        func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let parent = NSMenuItem()
+            parent.submenu = NSMenu(title: title)
+            items.forEach { parent.submenu?.addItem($0) }
+            return parent
+        }
+        let about = NSMenuItem(title: "关于 Hardware Hub", action: #selector(showAbout), keyEquivalent: "")
+        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
+        about.target = self
+        settings.target = self
+        let main = NSMenu()
+        main.addItem(menu("Hardware Hub", [
+            about, .separator(), settings, .separator(),
+            NSMenuItem(title: "隐藏 Hardware Hub", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
+            NSMenuItem(title: "退出 Hardware Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
+        ]))
+        let window = menu("窗口", [
+            NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
+            NSMenuItem(title: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
+        ])
+        main.addItem(window)
+        NSApp.windowsMenu = window.submenu
+        return main
+    }
+
+    @objc private func showAbout() { About.show() }
+    @objc private func showSettings() { AppWindow.showSettings() }
 }
