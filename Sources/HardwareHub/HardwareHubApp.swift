@@ -18,6 +18,9 @@ struct HardwareHubApp: App {
             PanelView(model: model, inMenu: false)
         }
         .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(replacing: .appInfo) { Button("关于 Hardware Hub") { About.show() } }
+        }
     }
 }
 
@@ -26,12 +29,24 @@ struct PanelView: View {
     let inMenu: Bool
     @AppStorage("device") private var deviceID = ""
 
-    private var device: DeviceDef? { model.config.devices.first { $0.id == deviceID } ?? model.config.devices.first }
+    /// 选过的那台；没选过就跟着现在在线的走。
+    private var device: DeviceDef? {
+        model.connected.first { $0.id == deviceID }
+            ?? model.connected.first { model.online[$0.id] == true }
+            ?? model.connected.first
+    }
 
     private func status(_ device: DeviceDef) -> String {
-        guard let ip = model.ips[device.id] else { return "还没在局域网里见到它" }
+        guard device.knownMAC != nil else { return "配置里没填 MAC，看不到它在不在线" }
+        guard let ip = model.ips[device.id] else { return "正在查地址…" }
         guard let up = model.online[device.id] else { return ip }
         return "\(ip) · \(up ? "在线" : "无响应（可能在休眠）")"
+    }
+
+    /// 几台设备共用的服务才标出是哪几台。
+    private func users(of service: ServiceDef) -> String {
+        let names = model.connected.filter { $0.serviceIDs.contains(service.id) }.map(\.name)
+        return names.count > 1 ? names.joined(separator: " · ") : ""
     }
 
     var body: some View {
@@ -43,20 +58,28 @@ struct PanelView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let device {
-                if model.config.devices.count > 1 {
-                    Picker("设备", selection: Binding(get: { device.id }, set: { deviceID = $0 })) {
-                        ForEach(model.config.devices) { Text($0.name).tag($0.id) }
+                HStack {
+                    if model.connected.count > 1 {
+                        Picker("设备", selection: Binding(get: { device.id }, set: { deviceID = $0 })) {
+                            ForEach(model.connected) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                    } else {
+                        Text(device.name).font(.system(size: 13, weight: .medium))
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                } else {
-                    Text(device.name).font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Label(status(device), systemImage: "wifi")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Label(status(device), systemImage: "wifi")
-                    .font(.caption).foregroundStyle(.secondary)
+            } else if !model.config.devices.isEmpty {
+                Text("还没有连上的设备。\(model.config.devices.map(\.name).joined(separator: "、")) 开机并连上同一个 Wi-Fi 后，会自动出现在这里。")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(model.config.services(for: device)) { service in
-                ServiceCard(model: model, service: service, users: model.config.users(of: service),
+                ServiceCard(model: model, service: service, users: users(of: service),
                             deviceID: device?.id ?? "", state: model.states[service.id] ?? ServiceState())
             }
             if model.config.devices.isEmpty && model.config.services.isEmpty {
@@ -79,8 +102,12 @@ struct PanelView: View {
                 Button("退出") { NSApp.terminate(nil) }
             }
             .font(.callout)
-            Text("退出 Hardware Hub 不会停掉服务。")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("退出 Hardware Hub 不会停掉服务。").foregroundStyle(.secondary)
+                Spacer()
+                Button("关于") { About.show() }.buttonStyle(.link)
+            }
+            .font(.caption)
         }
         .padding(16)
         .frame(width: PanelMetrics.width)

@@ -11,9 +11,21 @@
 
 需要 macOS 14+ 和 Swift 5.9+。运行 `bash build.sh` 生成 `build/Hardware Hub.app`，加上 `--install` 会安装到应用程序目录并打开。
 
+面板只显示连上过的设备：一台就直接显示，多台可以在下拉菜单里切换。
+
+## 已支持的设备
+
+| 设备 | 项目 | Hub 配置 |
+| --- | --- | --- |
+| ESP-Mosaico | [PaulZs-Mosaico](https://github.com/paulzheng116/PaulZs-Mosaico) | [mosaico.json](https://github.com/paulzheng116/PaulZs-Mosaico/blob/main/tools/hardware-hub/mosaico.json) |
+| FoloToy AI Passport | [PaulZs-AI-Passport-Launcher](https://github.com/paulzheng116/PaulZs-AI-Passport-Launcher) | [passport.json](https://github.com/paulzheng116/PaulZs-AI-Passport-Launcher/blob/main/tools/hardware-hub/passport.json) |
+| M5Stack Paper S3 | [PaulZs-PaperS3](https://github.com/paulzheng116/PaulZs-PaperS3) | [papers3.json](https://github.com/paulzheng116/PaulZs-PaperS3/blob/main/tools/hardware-hub/papers3.json) |
+
+把对应的 JSON 放进 `~/.config/hardware-hub/`，填上板子的 MAC，板子连上同一个 Wi-Fi 后就会出现。别的硬件照下面的格式写一份也能用。
+
 ## 配置
 
-Hub 本身不认识任何具体的板子或服务，全部从 `~/.config/hardware-hub/` 里的 JSON 读。一般一块板子一个文件，几块板子可以共用一个服务；改完几秒内生效，不用重启。面板底部的「配置」会打开这个目录。
+Hub 的代码里没有写死任何板子或服务，全部从 `~/.config/hardware-hub/` 里的 JSON 读。一般一块板子一个文件，几块板子可以共用一个服务；改完几秒内生效，不用重启。面板底部的「配置」会打开这个目录。
 
 从 [`examples/my-board.json`](examples/my-board.json) 开始改，或者直接用板子项目自带的配置。
 
@@ -22,7 +34,7 @@ Hub 本身不认识任何具体的板子或服务，全部从 `~/.config/hardwar
 | 字段 | 说明 |
 | --- | --- |
 | `id`、`name` | 唯一标识、显示名称 |
-| `mac` | 用来在局域网里认板子，IP 变了也能找到 |
+| `mac` | 用来在局域网里认板子，IP 变了也能找到；认到过才会显示在面板上 |
 | `ip` | 可选，第一次见到它之前先用的地址 |
 | `services` | 用到的服务的 `label` |
 

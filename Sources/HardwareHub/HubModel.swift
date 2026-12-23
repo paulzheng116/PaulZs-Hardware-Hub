@@ -6,6 +6,7 @@ import ServiceManagement
 final class HubModel: ObservableObject {
     static let shared = HubModel()
     @Published var config = HubConfig.load()
+    @Published var connected: [DeviceDef] = []    // 连上过的设备，面板上只显示它们
     @Published var states: [String: ServiceState] = [:]
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var online: [String: Bool] = [:]   // 设备 id → ping 得通
@@ -18,6 +19,7 @@ final class HubModel: ObservableObject {
     var runningCount: Int { config.services.filter { states[$0.id]?.running == true }.count }
 
     init() {
+        connected = config.devices.filter(Addresses.seen)
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -66,6 +68,7 @@ final class HubModel: ObservableObject {
                 } else if Date().timeIntervalSince(usageAt[service.id] ?? .distantPast) > usage.every ?? 60 {
                     usageAt[service.id] = Date()
                     usageText[service.id] = await Usage.text(usage, limit: snapshot[service.id]?.limit ?? 0)
+                    if usageText[service.id] == Usage.unreadable { usageAt[service.id] = nil }   // 服务可能还在启动，下一轮就再试
                 }
             }
             let reach = await Task.detached { () -> [String: Bool] in
@@ -75,6 +78,7 @@ final class HubModel: ObservableObject {
                 }
                 return result
             }.value
+            connected = config.devices.filter(Addresses.seen)
             online = reach
             ips = Addresses.all(config.devices)
             for (id, fresh) in snapshot {

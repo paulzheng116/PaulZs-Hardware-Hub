@@ -61,6 +61,13 @@ struct DeviceDef: Identifiable, Codable, Equatable, Sendable {
     let serviceIDs: [String]
 
     enum CodingKeys: String, CodingKey { case id, name, mac, hint = "ip", serviceIDs = "services" }
+
+    /// 填好了的 MAC；没填、写错或还是示例里的占位值时为 nil。
+    var knownMAC: String? {
+        guard let mac, mac.uppercased() != "AA:BB:CC:DD:EE:FF" else { return nil }
+        let parts = mac.split(separator: ":")
+        return parts.count == 6 && parts.allSatisfy({ UInt8($0, radix: 16) != nil }) ? mac : nil
+    }
 }
 
 private func expand(_ path: String) -> URL {
@@ -110,14 +117,11 @@ struct HubConfig: Equatable, Sendable {
         return config
     }
 
-    /// 这块板子要显示的服务；没有板子认领的服务始终显示。
+    /// 这块板子要显示的服务；没有板子认领的服务始终显示。还没连上板子时全部显示。
     func services(for device: DeviceDef?) -> [ServiceDef] {
+        guard let device else { return services }
         let claimed = Set(devices.flatMap(\.serviceIDs))
-        return services.filter { device?.serviceIDs.contains($0.id) == true || !claimed.contains($0.id) }
-    }
-
-    func users(of service: ServiceDef) -> String {
-        devices.filter { $0.serviceIDs.contains(service.id) }.map(\.name).joined(separator: " · ")
+        return services.filter { device.serviceIDs.contains($0.id) || !claimed.contains($0.id) }
     }
 
     private static func describe(_ error: Error) -> String {

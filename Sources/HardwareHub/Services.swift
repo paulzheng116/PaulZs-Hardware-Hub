@@ -10,6 +10,13 @@ enum Addresses {
         return map[device.id] ?? UserDefaults.standard.string(forKey: "ip.\(device.id)") ?? device.hint
     }
 
+    /// 在局域网里认到过它。没填 MAC 的认不了，当作连着，免得一直不显示。
+    static func seen(_ device: DeviceDef) -> Bool {
+        guard device.knownMAC != nil else { return true }
+        lock.lock(); defer { lock.unlock() }
+        return map[device.id] != nil || UserDefaults.standard.string(forKey: "ip.\(device.id)") != nil
+    }
+
     static func all(_ devices: [DeviceDef]) -> [String: String] {
         Dictionary(uniqueKeysWithValues: devices.compactMap { d in ip(d).map { (d.id, $0) } })
     }
@@ -27,7 +34,7 @@ enum Addresses {
         }
         lock.lock(); defer { lock.unlock() }
         for device in devices {
-            guard let mac = device.mac, let ip = seen[normalize(mac)] else { continue }
+            guard let mac = device.knownMAC, let ip = seen[normalize(mac)] else { continue }
             map[device.id] = ip
             UserDefaults.standard.set(ip, forKey: "ip.\(device.id)")
         }
@@ -155,15 +162,17 @@ enum Usage {
 
     // MARK: 用量（从 JSON 里取一个数）
 
+    static let unreadable = "用量数据读不到"
+
     static func text(_ def: UsageDef, limit: Double) async -> String {
-        guard let json = await json(def) else { return "用量数据读不到" }
+        guard let json = await json(def) else { return unreadable }
         var value = 0.0
         if let key = def.date, pick(json, key) as? String != today() {
             value = 0   // 还是前一天的数，今天还没用过
         } else if let number = (pick(json, def.value) as? NSNumber)?.doubleValue {
             value = number * (def.scale ?? 1)
         } else {
-            return "用量数据读不到"
+            return unreadable
         }
         return def.format
             .replacingOccurrences(of: "{value}", with: def.compact == true ? short(value) : fixed(value, def.digits))
